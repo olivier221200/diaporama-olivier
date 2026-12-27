@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Diaporama photos</title>
+<meta name="theme-color" content="#111111">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: #111; color: #fff;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    overflow: hidden; }
+  #scene { position: fixed; inset: 0; }
+  .slide { position: absolute; inset: 0; opacity: 0; transition: opacity 0.9s ease;
+    display: flex; align-items: center; justify-content: center; pointer-events: none; }
+  .slide.actif { opacity: 1; }
+  .slide img { max-width: 100%; max-height: 100%; object-fit: contain; }
+  .demo { width: 100%; height: 100%; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 18px; text-align: center; padding: 24px; }
+  .demo .forme { font-size: 96px; line-height: 1; }
+  .demo .titre { font-size: 28px; font-weight: 600; }
+  .demo .sous { font-size: 16px; opacity: 0.85; max-width: 420px; }
+  #legende { position: fixed; left: 0; right: 0; bottom: 76px; text-align: center;
+    font-size: 17px; text-shadow: 0 1px 6px rgba(0,0,0,0.8); padding: 0 20px; pointer-events: none; }
+  #barre { position: fixed; left: 0; right: 0; bottom: 0; height: 64px;
+    display: flex; align-items: center; justify-content: center; gap: 10px;
+    background: linear-gradient(transparent, rgba(0,0,0,0.65)); padding-bottom: env(safe-area-inset-bottom); }
+  #barre button { background: rgba(255,255,255,0.14); color: #fff; border: 1px solid rgba(255,255,255,0.35);
+    border-radius: 999px; min-width: 52px; height: 44px; font-size: 19px; padding: 0 16px; cursor: pointer; }
+  #barre button:active { background: rgba(255,255,255,0.3); }
+  #compteur { font-size: 14px; opacity: 0.85; min-width: 64px; text-align: center; }
+  #message { position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+    text-align: center; padding: 28px; font-size: 19px; line-height: 1.5; }
+</style>
+</head>
+<body>
+<div id="scene"></div>
+<div id="legende"></div>
+<div id="message"></div>
+<div id="barre">
+  <button id="btnPrec" aria-label="Photo précédente">‹</button>
+  <button id="btnPause" aria-label="Pause ou lecture">⏸</button>
+  <span id="compteur"></span>
+  <button id="btnSuiv" aria-label="Photo suivante">›</button>
+  <button id="btnPlein" aria-label="Plein écran">⛶</button>
+</div>
+
+<script>
+"use strict";
+/* ============================================================
+   À REMPLACER lors de la mise en ligne (voir guide-mise-en-ligne.md)
+   Laisser vide = maquette de démonstration.
+   La clé publishable est publique par nature : elle ne permet que
+   la lecture des photos. Ne jamais mettre ici de clé secret.
+   ============================================================ */
+const SUPABASE_URL = "https://brdtoownhxfzsxcebejf.supabase.co";
+const SUPABASE_CLE_PUBLISHABLE = "sb_publishable_IyY9cBYOobKcJO993unllQ_svcBFau-";
+
+const DUREE_MS = 5000; // défilement automatique : 5 secondes par photo
+
+const DEMO = [
+  { demo: true, fond: "linear-gradient(160deg,#1d4e6b,#7fb3c8)", forme: "🌊",
+    titre: "Photo de démonstration 1", legende: "Ici s'afficheront les vraies photos d'Olivier" },
+  { demo: true, fond: "linear-gradient(160deg,#7a3b12,#e0a458)", forme: "🌅",
+    titre: "Photo de démonstration 2", legende: "Le diaporama défile tout seul, toutes les 5 secondes" },
+  { demo: true, fond: "linear-gradient(160deg,#274d2d,#8fbf7f)", forme: "🌿",
+    titre: "Photo de démonstration 3", legende: "Boutons en bas : reculer, pause, avancer, plein écran" },
+  { demo: true, fond: "linear-gradient(160deg,#3b2a5e,#9a7fc8)", forme: "⭐",
+    titre: "Photo de démonstration 4", legende: "Lecture seule : les visiteurs ne peuvent rien modifier" }
+];
+
+let photos = [];
+let index = 0;
+let enLecture = true;
+let minuteur = null;
+
+const scene = document.getElementById("scene");
+const legendeEl = document.getElementById("legende");
+const compteurEl = document.getElementById("compteur");
+const messageEl = document.getElementById("message");
+const btnPause = document.getElementById("btnPause");
+
+function construireSlides() {
+  scene.innerHTML = "";
+  photos.forEach(function (p) {
+    const d = document.createElement("div");
+    d.className = "slide";
+    if (p.demo) {
+      d.innerHTML = '<div class="demo" style="background:' + p.fond + '">' +
+        '<div class="forme">' + p.forme + '</div>' +
+        '<div class="titre">' + p.titre + '</div>' +
+        '<div class="sous">Maquette — aucune vraie photo pour le moment</div></div>';
+    } else {
+      const img = document.createElement("img");
+      img.src = p.photo;
+      img.alt = p.legende || "Photo";
+      d.appendChild(img);
+    }
+    scene.appendChild(d);
+  });
+}
+
+function afficher(i) {
+  if (!photos.length) return;
+  index = ((i % photos.length) + photos.length) % photos.length;
+  const slides = scene.children;
+  for (let k = 0; k < slides.length; k++) {
+    slides[k].classList.toggle("actif", k === index);
+  }
+  legendeEl.textContent = photos[index].legende || "";
+  compteurEl.textContent = (index + 1) + " / " + photos.length;
+}
+
+function relancerMinuteur() {
+  clearInterval(minuteur);
+  if (enLecture && photos.length > 1) {
+    minuteur = setInterval(function () { afficher(index + 1); }, DUREE_MS);
+  }
+}
+
+function demarrer(liste) {
+  photos = liste;
+  if (!photos.length) {
+    messageEl.style.display = "flex";
+    messageEl.textContent = "Aucune photo pour le moment. Revenez bientôt !";
+    document.getElementById("barre").style.display = "none";
+    return;
+  }
+  construireSlides();
+  afficher(0);
+  relancerMinuteur();
+}
+
+document.getElementById("btnPrec").onclick = function () { afficher(index - 1); relancerMinuteur(); };
+document.getElementById("btnSuiv").onclick = function () { afficher(index + 1); relancerMinuteur(); };
+btnPause.onclick = function () {
+  enLecture = !enLecture;
+  btnPause.textContent = enLecture ? "⏸" : "▶";
+  btnPause.setAttribute("aria-label", enLecture ? "Pause" : "Lecture");
+  relancerMinuteur();
+};
+document.getElementById("btnPlein").onclick = function () {
+  if (document.fullscreenElement) { document.exitFullscreen(); }
+  else if (document.documentElement.requestFullscreen) { document.documentElement.requestFullscreen(); }
+};
+document.addEventListener("keydown", function (e) {
+  if (e.key === "ArrowRight") { afficher(index + 1); relancerMinuteur(); }
+  if (e.key === "ArrowLeft") { afficher(index - 1); relancerMinuteur(); }
+  if (e.key === " ") { e.preventDefault(); btnPause.onclick(); }
+});
+let toucheX = null;
+document.addEventListener("touchstart", function (e) { toucheX = e.changedTouches[0].clientX; }, { passive: true });
+document.addEventListener("touchend", function (e) {
+  if (toucheX === null) return;
+  const dx = e.changedTouches[0].clientX - toucheX;
+  if (dx < -50) { afficher(index + 1); relancerMinuteur(); }
+  if (dx > 50) { afficher(index - 1); relancerMinuteur(); }
+  toucheX = null;
+}, { passive: true });
+
+async function charger() {
+  if (SUPABASE_URL && SUPABASE_CLE_PUBLISHABLE) {
+    try {
+      const r = await fetch(SUPABASE_URL + "/rest/v1/photos_olivier?select=photo,legende,ordre&order=ordre.asc,created_at.asc", {
+        headers: { apikey: SUPABASE_CLE_PUBLISHABLE, Authorization: "Bearer " + SUPABASE_CLE_PUBLISHABLE }
+      });
+      if (!r.ok) throw new Error("lecture impossible (" + r.status + ")");
+      const data = await r.json();
+      demarrer(data);
+      return;
+    } catch (e) {
+      messageEl.style.display = "flex";
+      messageEl.textContent = "Les photos n'ont pas pu être chargées. Vérifiez la connexion, puis rechargez la page.";
+      document.getElementById("barre").style.display = "none";
+      return;
+    }
+  }
+  // Maquette sans Supabase : photos déposées en mode local sur ce même
+  // navigateur (page gestion.html), sinon photos de démonstration.
+  try {
+    const local = JSON.parse(localStorage.getItem("diaporama-olivier-local") || "[]");
+    if (Array.isArray(local) && local.length) { demarrer(local); return; }
+  } catch (e) { /* stockage local illisible : on passe à la démo */ }
+  demarrer(DEMO);
+}
+charger();
+</script>
+</body>
+</html>
