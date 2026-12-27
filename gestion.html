@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Gestion des photos — Olivier</title>
+<meta name="theme-color" content="#1d4e6b">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: #f4f6f8; color: #1c2733; }
+  header { background: #1d4e6b; color: #fff; padding: 18px 16px; }
+  header h1 { margin: 0; font-size: 21px; }
+  header p { margin: 6px 0 0; font-size: 14px; opacity: 0.9; }
+  main { max-width: 640px; margin: 0 auto; padding: 16px; }
+  .carte { background: #fff; border-radius: 14px; padding: 16px; margin-bottom: 16px;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
+  .carte h2 { margin: 0 0 12px; font-size: 17px; }
+  label { display: block; font-size: 14px; margin-bottom: 6px; }
+  input[type="password"], input[type="text"], input[type="url"] {
+    width: 100%; padding: 12px; font-size: 16px; border: 1px solid #c4ced6;
+    border-radius: 10px; margin-bottom: 12px; }
+  button { background: #1d4e6b; color: #fff; border: 0; border-radius: 10px;
+    padding: 12px 18px; font-size: 16px; cursor: pointer; }
+  button.secondaire { background: #e3eaf0; color: #1d4e6b; }
+  button.danger { background: #b3261e; }
+  button:disabled { opacity: 0.5; }
+  .avis { background: #fff4d6; border: 1px solid #e6c65c; border-radius: 10px;
+    padding: 12px; font-size: 14px; line-height: 1.45; margin-bottom: 16px; }
+  .erreur { color: #b3261e; font-size: 14px; min-height: 18px; }
+  .ok { color: #1e6b34; font-size: 14px; min-height: 18px; }
+  .photo { display: flex; gap: 12px; align-items: center; padding: 10px 0;
+    border-top: 1px solid #e6ecf1; }
+  .photo:first-of-type { border-top: 0; }
+  .photo img { width: 72px; height: 72px; object-fit: cover; border-radius: 10px; background: #dde5ec; }
+  .photo .infos { flex: 1; min-width: 0; }
+  .photo .infos input { margin-bottom: 6px; padding: 8px; font-size: 15px; }
+  .photo .actions { display: flex; flex-direction: column; gap: 6px; }
+  .photo .actions button { padding: 7px 12px; font-size: 15px; }
+  #zoneQr { text-align: center; }
+  #zoneQr canvas, #zoneQr img { max-width: 260px; width: 100%; height: auto; }
+  .petit { font-size: 13px; color: #54626e; line-height: 1.45; }
+  @media print {
+    header, #carteConnexion, #carteDepot, #carteListe, .noprint { display: none !important; }
+    body { background: #fff; }
+    .carte { box-shadow: none; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Gestion des photos</h1>
+  <p>Page privée d'Olivier — elle n'apparaît pas dans le QR code des visiteurs.</p>
+</header>
+<main>
+  <div id="avisMode" class="avis" style="display:none"></div>
+
+  <section class="carte" id="carteConnexion">
+    <h2>Mot de passe</h2>
+    <label for="mdp">Entrez votre mot de passe pour gérer les photos :</label>
+    <input type="password" id="mdp" autocomplete="current-password">
+    <button id="btnEntrer">Entrer</button>
+    <p class="erreur" id="erreurMdp"></p>
+  </section>
+
+  <div id="zoneGestion" style="display:none">
+    <section class="carte" id="carteDepot">
+      <h2>Ajouter des photos</h2>
+      <label for="fichiers">Choisissez une ou plusieurs photos (elles sont compressées avant l'envoi) :</label>
+      <input type="file" id="fichiers" accept="image/*" multiple>
+      <label for="legendeDepot">Légende (optionnel, appliquée aux photos choisies) :</label>
+      <input type="text" id="legendeDepot" maxlength="200" placeholder="Ex. : Sortie en mer, juin 2027">
+      <button id="btnDeposer">Déposer les photos</button>
+      <p class="ok" id="retourDepot"></p>
+    </section>
+
+    <section class="carte" id="carteListe">
+      <h2>Photos du diaporama (<span id="nbPhotos">0</span>)</h2>
+      <p class="petit">L'ordre ci-dessous est l'ordre d'affichage. Flèches pour réordonner, corbeille pour retirer.</p>
+      <div id="liste"></div>
+      <p class="ok" id="retourListe"></p>
+    </section>
+
+    <section class="carte" id="carteQr">
+      <h2>QR code à imprimer</h2>
+      <p class="petit">Ce QR code ouvre le diaporama en lecture seule. Vérifiez l'adresse publique ci-dessous avant d'imprimer.</p>
+      <label for="urlPublique">Adresse publique du diaporama :</label>
+      <input type="url" id="urlPublique">
+      <button id="btnQr">Générer le QR code</button>
+      <div id="zoneQr" style="margin-top:16px"></div>
+      <p class="noprint" style="text-align:center; margin-top:12px">
+        <button class="secondaire" id="btnImprimer">Imprimer le QR code</button>
+      </p>
+      <p class="erreur" id="erreurQr"></p>
+    </section>
+  </div>
+</main>
+
+<!-- Bibliothèque QR code chargée par CDN (seule dépendance externe de la maquette).
+     Sans connexion, la génération du QR code ne fonctionne pas ; le reste oui. -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script>
+"use strict";
+/* ============================================================
+   À REMPLACER lors de la mise en ligne (voir guide-mise-en-ligne.md)
+   Laisser vide = maquette locale dans ce navigateur.
+   Le vrai mot de passe d'Olivier n'est JAMAIS dans cette page :
+   il est vérifié par la fonction serveur (secret Supabase).
+   ============================================================ */
+const SUPABASE_URL = "https://brdtoownhxfzsxcebejf.supabase.co";
+const SUPABASE_CLE_PUBLISHABLE = "sb_publishable_IyY9cBYOobKcJO993unllQ_svcBFau-";
+const FONCTION_GESTION = "gestion-photos"; // nom exact de la fonction Edge déployée
+
+const MDP_DEMO = "olivier-demo"; // maquette uniquement, à ne pas utiliser en vrai
+const CLE_LOCALE = "diaporama-olivier-local";
+const EN_LIGNE = Boolean(SUPABASE_URL && SUPABASE_CLE_PUBLISHABLE);
+
+let motDePasse = "";
+let photos = []; // {id, photo, legende, ordre}
+
+const $ = function (id) { return document.getElementById(id); };
+
+if (!EN_LIGNE) {
+  $("avisMode").style.display = "block";
+  $("avisMode").innerHTML = "<strong>Mode maquette local.</strong> Supabase n'est pas encore branché : " +
+    "les photos déposées ici restent dans ce navigateur, pour tester l'ergonomie. " +
+    "Mot de passe de démonstration : <strong>" + MDP_DEMO + "</strong>. " +
+    "Une fois en ligne, le vrai mot de passe sera vérifié côté serveur.";
+}
+
+function lireLocal() {
+  try {
+    const v = JSON.parse(localStorage.getItem(CLE_LOCALE) || "[]");
+    return Array.isArray(v) ? v : [];
+  } catch (e) { return []; }
+}
+function ecrireLocal() {
+  localStorage.setItem(CLE_LOCALE, JSON.stringify(photos));
+}
+
+async function appelFonction(corps) {
+  const r = await fetch(SUPABASE_URL + "/functions/v1/" + FONCTION_GESTION, {
+    method: "POST",
+    headers: { "Content-Type": "application/json",
+      apikey: SUPABASE_CLE_PUBLISHABLE,
+      Authorization: "Bearer " + SUPABASE_CLE_PUBLISHABLE },
+    body: JSON.stringify(Object.assign({ motDePasse: motDePasse }, corps))
+  });
+  const data = await r.json().catch(function () { return {}; });
+  if (!r.ok) throw new Error(data.erreur || ("Erreur " + r.status));
+  return data;
+}
+
+async function chargerPhotos() {
+  if (EN_LIGNE) {
+    const r = await fetch(SUPABASE_URL + "/rest/v1/photos_olivier?select=id,photo,legende,ordre&order=ordre.asc,created_at.asc", {
+      headers: { apikey: SUPABASE_CLE_PUBLISHABLE, Authorization: "Bearer " + SUPABASE_CLE_PUBLISHABLE }
+    });
+    if (!r.ok) throw new Error("Lecture impossible (" + r.status + ")");
+    photos = await r.json();
+  } else {
+    photos = lireLocal();
+  }
+  afficherListe();
+}
+
+function afficherListe() {
+  $("nbPhotos").textContent = photos.length;
+  const liste = $("liste");
+  liste.innerHTML = "";
+  if (!photos.length) {
+    liste.innerHTML = '<p class="petit">Aucune photo pour le moment.</p>';
+    return;
+  }
+  photos.forEach(function (p, i) {
+    const ligne = document.createElement("div");
+    ligne.className = "photo";
+    const img = document.createElement("img");
+    img.src = p.photo; img.alt = p.legende || "Photo";
+    const infos = document.createElement("div");
+    infos.className = "infos";
+    const champ = document.createElement("input");
+    champ.type = "text"; champ.maxLength = 200;
+    champ.value = p.legende || ""; champ.placeholder = "Légende (optionnel)";
+    champ.onchange = function () { changerLegende(i, champ.value); };
+    const rang = document.createElement("div");
+    rang.className = "petit"; rang.textContent = "Position " + (i + 1);
+    infos.appendChild(champ); infos.appendChild(rang);
+    const actions = document.createElement("div");
+    actions.className = "actions";
+    const haut = document.createElement("button");
+    haut.className = "secondaire"; haut.textContent = "↑"; haut.disabled = i === 0;
+    haut.onclick = function () { deplacer(i, i - 1); };
+    const bas = document.createElement("button");
+    bas.className = "secondaire"; bas.textContent = "↓"; bas.disabled = i === photos.length - 1;
+    bas.onclick = function () { deplacer(i, i + 1); };
+    const suppr = document.createElement("button");
+    suppr.className = "danger"; suppr.textContent = "🗑";
+    suppr.onclick = function () { retirer(i); };
+    actions.appendChild(haut); actions.appendChild(bas); actions.appendChild(suppr);
+    ligne.appendChild(img); ligne.appendChild(infos); ligne.appendChild(actions);
+    liste.appendChild(ligne);
+  });
+}
+
+async function persisterOrdre() {
+  photos.forEach(function (p, i) { p.ordre = i; });
+  if (EN_LIGNE) {
+    await appelFonction({ action: "reordonner", ids: photos.map(function (p) { return p.id; }) });
+  } else {
+    ecrireLocal();
+  }
+}
+
+async function deplacer(de, vers) {
+  const tmp = photos[de]; photos[de] = photos[vers]; photos[vers] = tmp;
+  afficherListe();
+  try { await persisterOrdre(); $("retourListe").textContent = "Ordre enregistré."; }
+  catch (e) { $("retourListe").textContent = "Ordre non enregistré : " + e.message; await chargerPhotos(); }
+}
+
+async function retirer(i) {
+  if (!confirm("Retirer cette photo du diaporama ?")) return;
+  const p = photos[i];
+  try {
+    if (EN_LIGNE) { await appelFonction({ action: "retirer", id: p.id }); }
+    photos.splice(i, 1);
+    await persisterOrdre();
+    afficherListe();
+    $("retourListe").textContent = "Photo retirée.";
+  } catch (e) {
+    $("retourListe").textContent = "Retrait impossible : " + e.message;
+  }
+}
+
+async function changerLegende(i, valeur) {
+  photos[i].legende = valeur.trim();
+  try {
+    if (EN_LIGNE) { await appelFonction({ action: "legende", id: photos[i].id, legende: photos[i].legende }); }
+    else { ecrireLocal(); }
+    $("retourListe").textContent = "Légende enregistrée.";
+  } catch (e) {
+    $("retourListe").textContent = "Légende non enregistrée : " + e.message;
+  }
+}
+
+function compresser(fichier, maxCote) {
+  return new Promise(function (resolve, reject) {
+    const img = new Image();
+    const url = URL.createObjectURL(fichier);
+    img.onload = function () {
+      const r = Math.min(1, (maxCote || 1600) / Math.max(img.width, img.height));
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.width * r);
+      c.height = Math.round(img.height * r);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL("image/jpeg", 0.82));
+    };
+    img.onerror = function () { URL.revokeObjectURL(url); reject(new Error("Photo illisible")); };
+    img.src = url;
+  });
+}
+
+$("btnDeposer").onclick = async function () {
+  const fichiers = Array.from($("fichiers").files || []);
+  if (!fichiers.length) { $("retourDepot").textContent = "Choisissez d'abord au moins une photo."; return; }
+  $("btnDeposer").disabled = true;
+  $("retourDepot").textContent = "Envoi en cours…";
+  try {
+    for (const f of fichiers) {
+      const photo = await compresser(f, 1600);
+      const legende = $("legendeDepot").value.trim();
+      if (EN_LIGNE) {
+        const res = await appelFonction({ action: "ajouter", photo: photo, legende: legende });
+        photos.push({ id: res.id, photo: photo, legende: legende, ordre: photos.length });
+      } else {
+        photos.push({ id: "local-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8),
+          photo: photo, legende: legende, ordre: photos.length });
+      }
+    }
+    await persisterOrdre();
+    afficherListe();
+    $("fichiers").value = "";
+    $("retourDepot").textContent = fichiers.length + " photo(s) déposée(s)." +
+      (EN_LIGNE ? "" : " (maquette locale : visibles dans index.html sur ce même navigateur)");
+  } catch (e) {
+    $("retourDepot").textContent = "Dépôt impossible : " + e.message;
+  } finally {
+    $("btnDeposer").disabled = false;
+  }
+};
+
+$("btnEntrer").onclick = async function () {
+  motDePasse = $("mdp").value;
+  $("erreurMdp").textContent = "";
+  try {
+    if (EN_LIGNE) {
+      await appelFonction({ action: "verifier" });
+    } else if (motDePasse !== MDP_DEMO) {
+      throw new Error("Mot de passe incorrect (maquette : " + MDP_DEMO + ")");
+    }
+    $("carteConnexion").style.display = "none";
+    $("zoneGestion").style.display = "block";
+    await chargerPhotos();
+    preparerQr();
+  } catch (e) {
+    $("erreurMdp").textContent = e.message;
+  }
+};
+$("mdp").addEventListener("keydown", function (e) { if (e.key === "Enter") $("btnEntrer").click(); });
+
+function preparerQr() {
+  const champ = $("urlPublique");
+  if (!champ.value) {
+    champ.value = location.href.replace(/gestion\.html.*$/, "index.html");
+  }
+  genererQr();
+}
+function genererQr() {
+  const url = $("urlPublique").value.trim();
+  $("erreurQr").textContent = "";
+  $("zoneQr").innerHTML = "";
+  if (!url) { $("erreurQr").textContent = "Indiquez l'adresse publique du diaporama."; return; }
+  if (typeof QRCode === "undefined") {
+    $("erreurQr").textContent = "Bibliothèque QR code non chargée (connexion internet nécessaire pour cette étape).";
+    return;
+  }
+  const boite = document.createElement("div");
+  boite.style.display = "flex"; boite.style.justifyContent = "center";
+  $("zoneQr").appendChild(boite);
+  try {
+    new QRCode(boite, { text: url, width: 260, height: 260,
+      correctLevel: QRCode.CorrectLevel.M });
+  } catch (err) {
+    $("erreurQr").textContent = "QR code impossible : " + err.message;
+    return;
+  }
+  const p = document.createElement("p");
+  p.className = "petit"; p.textContent = url;
+  $("zoneQr").appendChild(p);
+}
+$("btnQr").onclick = genererQr;
+$("btnImprimer").onclick = function () { window.print(); };
+</script>
+</body>
+</html>
