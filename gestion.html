@@ -44,7 +44,7 @@
   #zoneQr canvas, #zoneQr img { max-width: 260px; width: 100%; height: auto; }
   .petit { font-size: 13px; color: #54626e; line-height: 1.45; }
   @media print {
-    header, #carteConnexion, #carteDepot, #carteListe, .noprint { display: none !important; }
+    header, #carteConnexion, #carteDepot, #carteListe, #carteMusique, .noprint { display: none !important; }
     body { background: #fff; }
     .carte { box-shadow: none; }
   }
@@ -84,6 +84,23 @@
       <p class="ok" id="retourListe"></p>
     </section>
 
+    <section class="carte" id="carteMusique">
+      <h2>Musique du diaporama</h2>
+      <p class="petit">Un seul MP3 à la fois, joué en boucle pendant le diaporama.
+        Les visiteurs devront toucher « Activer le son » : les téléphones bloquent
+        le son automatique. Taille conseillée : 4 Mo maximum (environ 3 à 4 minutes
+        en bonne qualité), 6 Mo au plus.</p>
+      <p id="musiqueActuelle" class="petit">Aucune musique pour le moment.</p>
+      <audio id="ecouteMusique" controls style="width:100%; display:none; margin-bottom:12px"></audio>
+      <label for="fichierMusique">Choisir un fichier MP3 :</label>
+      <input type="file" id="fichierMusique" accept="audio/mpeg,audio/mp3,.mp3">
+      <label for="titreMusique">Titre (optionnel) :</label>
+      <input type="text" id="titreMusique" maxlength="200" placeholder="Ex. : Notre chanson">
+      <button id="btnMusique">Déposer la musique</button>
+      <button id="btnRetirerMusique" class="danger" style="display:none">Retirer la musique</button>
+      <p class="ok" id="retourMusique"></p>
+    </section>
+
     <section class="carte" id="carteQr">
       <h2>QR code à imprimer</h2>
       <p class="petit">Ce QR code ouvre le diaporama en lecture seule. Vérifiez l'adresse publique ci-dessous avant d'imprimer.</p>
@@ -116,6 +133,8 @@ const FONCTION_GESTION = "gestion-photos"; // nom exact de la fonction Edge dép
 
 const MDP_DEMO = "olivier-demo"; // maquette uniquement, à ne pas utiliser en vrai
 const CLE_LOCALE = "diaporama-olivier-local";
+const CLE_MUSIQUE_LOCALE = "diaporama-olivier-musique-local";
+const MUSIQUE_MAX_OCTETS = 6 * 1024 * 1024; // 6 Mo, aligné sur le plafond serveur
 const EN_LIGNE = Boolean(SUPABASE_URL && SUPABASE_CLE_PUBLISHABLE);
 
 let motDePasse = "";
@@ -294,6 +313,100 @@ $("btnDeposer").onclick = async function () {
   }
 };
 
+let musique = null; // {audio, titre} ou null
+
+function afficherMusique() {
+  if (musique) {
+    $("musiqueActuelle").textContent = "Musique actuelle : " + (musique.titre || "sans titre") +
+      ". Déposer un nouveau MP3 la remplacera.";
+    $("ecouteMusique").src = musique.audio;
+    $("ecouteMusique").style.display = "block";
+    $("btnMusique").textContent = "Remplacer la musique";
+    $("btnRetirerMusique").style.display = "inline-block";
+  } else {
+    $("musiqueActuelle").textContent = "Aucune musique pour le moment.";
+    $("ecouteMusique").removeAttribute("src");
+    $("ecouteMusique").style.display = "none";
+    $("btnMusique").textContent = "Déposer la musique";
+    $("btnRetirerMusique").style.display = "none";
+  }
+}
+
+async function chargerMusique() {
+  try {
+    if (EN_LIGNE) {
+      const r = await fetch(SUPABASE_URL + "/rest/v1/musique_olivier?select=audio,titre&id=eq.1", {
+        headers: { apikey: SUPABASE_CLE_PUBLISHABLE, Authorization: "Bearer " + SUPABASE_CLE_PUBLISHABLE }
+      });
+      if (!r.ok) throw new Error("lecture impossible (" + r.status + ")");
+      const data = await r.json();
+      musique = data.length ? data[0] : null;
+    } else {
+      musique = JSON.parse(localStorage.getItem(CLE_MUSIQUE_LOCALE) || "null");
+    }
+  } catch (e) {
+    musique = null;
+    $("retourMusique").textContent = "Musique actuelle illisible : " + e.message;
+  }
+  afficherMusique();
+}
+
+$("fichierMusique").onchange = function () {
+  const f = $("fichierMusique").files[0];
+  if (f && !$("titreMusique").value.trim()) {
+    $("titreMusique").value = f.name.replace(/\.[^.]+$/, "");
+  }
+};
+
+$("btnMusique").onclick = async function () {
+  const f = $("fichierMusique").files[0];
+  if (!f) { $("retourMusique").textContent = "Choisissez d'abord un fichier MP3."; return; }
+  if (f.size > MUSIQUE_MAX_OCTETS) {
+    $("retourMusique").textContent = "Musique trop lourde (" +
+      (f.size / 1024 / 1024).toFixed(1) + " Mo, 6 Mo maximum) : choisissez un MP3 plus court ou moins lourd.";
+    return;
+  }
+  $("btnMusique").disabled = true;
+  $("retourMusique").textContent = "Envoi en cours…";
+  try {
+    const audio = await new Promise(function (resolve, reject) {
+      const lecteur = new FileReader();
+      lecteur.onload = function () { resolve(lecteur.result); };
+      lecteur.onerror = function () { reject(new Error("Fichier illisible")); };
+      lecteur.readAsDataURL(f);
+    });
+    const titre = $("titreMusique").value.trim();
+    if (EN_LIGNE) {
+      await appelFonction({ action: "musique", audio: audio, titre: titre });
+    } else {
+      try { localStorage.setItem(CLE_MUSIQUE_LOCALE, JSON.stringify({ audio: audio, titre: titre })); }
+      catch (e) { throw new Error("trop lourde pour la maquette locale, elle passera une fois en ligne"); }
+    }
+    musique = { audio: audio, titre: titre };
+    afficherMusique();
+    $("fichierMusique").value = "";
+    $("retourMusique").textContent = "Musique déposée." +
+      (EN_LIGNE ? "" : " (maquette locale : audible dans index.html sur ce même navigateur)");
+  } catch (e) {
+    $("retourMusique").textContent = "Dépôt impossible : " + e.message;
+  } finally {
+    $("btnMusique").disabled = false;
+  }
+};
+
+$("btnRetirerMusique").onclick = async function () {
+  if (!confirm("Retirer la musique du diaporama ?")) return;
+  try {
+    if (EN_LIGNE) { await appelFonction({ action: "retirer-musique" }); }
+    else { localStorage.removeItem(CLE_MUSIQUE_LOCALE); }
+    musique = null;
+    afficherMusique();
+    $("retourMusique").textContent = "Musique retirée.";
+  } catch (e) {
+    $("retourMusique").textContent = "Retrait impossible : " + e.message;
+  }
+};
+
 $("btnEntrer").onclick = async function () {
   motDePasse = $("mdp").value;
   $("erreurMdp").textContent = "";
@@ -306,6 +419,7 @@ $("btnEntrer").onclick = async function () {
     $("carteConnexion").style.display = "none";
     $("zoneGestion").style.display = "block";
     await chargerPhotos();
+    await chargerMusique();
     preparerQr();
   } catch (e) {
     $("erreurMdp").textContent = e.message;

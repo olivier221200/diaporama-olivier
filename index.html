@@ -45,6 +45,7 @@
   <button id="btnPause" aria-label="Pause ou lecture">⏸</button>
   <span id="compteur"></span>
   <button id="btnSuiv" aria-label="Photo suivante">›</button>
+  <button id="btnSon" style="display:none" aria-label="Activer le son">🔇 Activer le son</button>
   <button id="btnPlein" aria-label="Plein écran">⛶</button>
 </div>
 
@@ -161,6 +162,52 @@ document.addEventListener("touchend", function (e) {
   toucheX = null;
 }, { passive: true });
 
+/* Musique : les navigateurs bloquent le son automatique sans toucher
+   l'écran. On ne promet donc aucun démarrage sonore tout seul :
+   le bouton « Activer le son » lance la musique en boucle, un second
+   toucher la coupe. Sans musique déposée, pas de bouton. */
+const lecteurAudio = new Audio();
+lecteurAudio.loop = true;
+let sonActif = false;
+const btnSon = document.getElementById("btnSon");
+btnSon.onclick = function () {
+  if (sonActif) {
+    lecteurAudio.pause();
+    sonActif = false;
+    btnSon.textContent = "🔇 Activer le son";
+    btnSon.setAttribute("aria-label", "Activer le son");
+  } else {
+    lecteurAudio.play().then(function () {
+      sonActif = true;
+      btnSon.textContent = "🔊 Couper le son";
+      btnSon.setAttribute("aria-label", "Couper le son");
+    }).catch(function () { /* lecture refusée : le bouton reste sur « Activer le son » */ });
+  }
+};
+function preparerMusique(audio) {
+  if (!audio) return;
+  lecteurAudio.src = audio;
+  btnSon.style.display = "inline-block";
+}
+async function chargerMusique() {
+  if (SUPABASE_URL && SUPABASE_CLE_PUBLISHABLE) {
+    try {
+      const r = await fetch(SUPABASE_URL + "/rest/v1/musique_olivier?select=audio&id=eq.1", {
+        headers: { apikey: SUPABASE_CLE_PUBLISHABLE, Authorization: "Bearer " + SUPABASE_CLE_PUBLISHABLE }
+      });
+      if (r.ok) {
+        const data = await r.json();
+        if (data.length) preparerMusique(data[0].audio);
+      }
+    } catch (e) { /* pas de musique : le diaporama continue sans son */ }
+    return;
+  }
+  try {
+    const local = JSON.parse(localStorage.getItem("diaporama-olivier-musique-local") || "null");
+    if (local && local.audio) preparerMusique(local.audio);
+  } catch (e) { /* stockage local illisible : pas de musique */ }
+}
+
 async function charger() {
   if (SUPABASE_URL && SUPABASE_CLE_PUBLISHABLE) {
     try {
@@ -187,6 +234,7 @@ async function charger() {
   demarrer(DEMO);
 }
 charger();
+chargerMusique();
 </script>
 </body>
 </html>
