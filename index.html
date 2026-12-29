@@ -17,7 +17,7 @@
   .slide { position: absolute; inset: 0; opacity: 0; transition: opacity 0.9s ease;
     display: flex; align-items: center; justify-content: center; pointer-events: none; }
   .slide.actif { opacity: 1; }
-  .slide img { max-width: 100%; max-height: 100%; object-fit: contain; }
+  .slide img, .slide video { max-width: 100%; max-height: 100%; object-fit: contain; }
   .demo { width: 100%; height: 100%; display: flex; flex-direction: column;
     align-items: center; justify-content: center; gap: 18px; text-align: center; padding: 24px; }
   .demo .forme { font-size: 96px; line-height: 1; }
@@ -94,6 +94,13 @@ function construireSlides() {
         '<div class="forme">' + p.forme + '</div>' +
         '<div class="titre">' + p.titre + '</div>' +
         '<div class="sous">Maquette — aucune vraie photo pour le moment</div></div>';
+    } else if (String(p.photo || "").startsWith("data:video/")) {
+      const v = document.createElement("video");
+      v.src = p.photo;
+      v.muted = true; v.playsInline = true; v.preload = "auto";
+      v.setAttribute("playsinline", "");
+      v.onended = function () { if (enLecture) { afficher(index + 1); } };
+      d.appendChild(v);
     } else {
       const img = document.createElement("img");
       img.src = p.photo;
@@ -113,10 +120,37 @@ function afficher(i) {
   }
   legendeEl.textContent = photos[index].legende || "";
   compteurEl.textContent = (index + 1) + " / " + photos.length;
+  // Vidéo : le minuteur se met en pause, elle se joue en entier,
+  // puis onended passe à la suite. Son seulement si le visiteur
+  // a activé le son ; la musique se met alors en pause.
+  let videoActuelle = null;
+  for (let k = 0; k < slides.length; k++) {
+    const v = slides[k].querySelector("video");
+    if (v) {
+      if (k === index) { videoActuelle = v; }
+      else { v.pause(); }
+    }
+  }
+  if (videoActuelle) {
+    clearInterval(minuteur);
+    videoActuelle.muted = !sonActif;
+    if (sonActif) lecteurAudio.pause();
+    if (enLecture) {
+      try { videoActuelle.currentTime = 0; } catch (e) {}
+      videoActuelle.play().catch(function () {
+        videoActuelle.muted = true;
+        videoActuelle.play().catch(function () {});
+      });
+    }
+  } else if (sonActif && lecteurAudio.src && lecteurAudio.paused) {
+    lecteurAudio.play().catch(function () {});
+  }
 }
 
 function relancerMinuteur() {
   clearInterval(minuteur);
+  const actuelle = photos[index];
+  if (actuelle && String(actuelle.photo || "").startsWith("data:video/")) return;
   if (enLecture && photos.length > 1) {
     minuteur = setInterval(function () { afficher(index + 1); }, dureeMs);
   }
@@ -139,6 +173,8 @@ document.getElementById("btnPrec").onclick = function () { afficher(index - 1); 
 document.getElementById("btnSuiv").onclick = function () { afficher(index + 1); relancerMinuteur(); };
 btnPause.onclick = function () {
   enLecture = !enLecture;
+  const v = scene.children[index] && scene.children[index].querySelector("video");
+  if (v) { if (enLecture) { v.play().catch(function () {}); } else { v.pause(); } }
   btnPause.textContent = enLecture ? "⏸" : "▶";
   btnPause.setAttribute("aria-label", enLecture ? "Pause" : "Lecture");
   relancerMinuteur();
@@ -171,14 +207,18 @@ lecteurAudio.loop = true;
 let sonActif = false;
 const btnSon = document.getElementById("btnSon");
 btnSon.onclick = function () {
+  const v = scene.children[index] && scene.children[index].querySelector("video");
   if (sonActif) {
     lecteurAudio.pause();
+    if (v) v.muted = true;
     sonActif = false;
     btnSon.textContent = "🔇 Activer le son";
     btnSon.setAttribute("aria-label", "Activer le son");
   } else {
-    lecteurAudio.play().then(function () {
+    const demarrerSon = v ? Promise.resolve() : lecteurAudio.play();
+    demarrerSon.then(function () {
       sonActif = true;
+      if (v) { v.muted = false; v.play().catch(function () {}); }
       btnSon.textContent = "🔊 Couper le son";
       btnSon.setAttribute("aria-label", "Couper le son");
     }).catch(function () { /* lecture refusée : le bouton reste sur « Activer le son » */ });
@@ -222,6 +262,22 @@ async function chargerReglages() {
   } catch (e) { /* réglage illisible : on garde 5 secondes */ }
 }
 
+async function compterVisite() {
+  if (!(SUPABASE_URL && SUPABASE_CLE_PUBLISHABLE)) return;
+  try {
+    await fetch(SUPABASE_URL + "/rest/v1/visites_olivier", {
+      method: "POST",
+      headers: {
+        apikey: SUPABASE_CLE_PUBLISHABLE,
+        Authorization: "Bearer " + SUPABASE_CLE_PUBLISHABLE,
+        "Content-Type": "application/json",
+        Prefer: "return=minimal"
+      },
+      body: "{}"
+    });
+  } catch (e) { /* compteur indisponible : le diaporama continue */ }
+}
+
 async function charger() {
   if (SUPABASE_URL && SUPABASE_CLE_PUBLISHABLE) {
     try {
@@ -250,6 +306,7 @@ async function charger() {
 charger();
 chargerMusique();
 chargerReglages();
+compterVisite();
 </script>
 </body>
 </html>

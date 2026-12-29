@@ -35,7 +35,7 @@
   .photo { display: flex; gap: 12px; align-items: center; padding: 10px 0;
     border-top: 1px solid #e6ecf1; }
   .photo:first-of-type { border-top: 0; }
-  .photo img { width: 72px; height: 72px; object-fit: cover; border-radius: 10px; background: #dde5ec; }
+  .photo img, .photo video { width: 72px; height: 72px; object-fit: cover; border-radius: 10px; background: #dde5ec; }
   .photo .infos { flex: 1; min-width: 0; }
   .photo .infos input { margin-bottom: 6px; padding: 8px; font-size: 15px; }
   .photo .actions { display: flex; flex-direction: column; gap: 6px; }
@@ -44,7 +44,7 @@
   #zoneQr canvas, #zoneQr img { max-width: 260px; width: 100%; height: auto; }
   .petit { font-size: 13px; color: #54626e; line-height: 1.45; }
   @media print {
-    header, #carteDepot, #carteListe, #carteMusique, #carteVitesse, .noprint { display: none !important; }
+    header, #carteDepot, #carteListe, #carteMusique, #carteVitesse, #carteVisites, .noprint { display: none !important; }
     body { background: #fff; }
     .carte { box-shadow: none; }
   }
@@ -60,12 +60,12 @@
 
   <div id="zoneGestion">
     <section class="carte" id="carteDepot">
-      <h2>Ajouter des photos</h2>
-      <label for="fichiers">Choisissez une ou plusieurs photos (elles sont compressées avant l'envoi) :</label>
-      <input type="file" id="fichiers" accept="image/*" multiple>
+      <h2>Ajouter des photos ou des vidéos</h2>
+      <label for="fichiers">Choisissez une ou plusieurs photos (compressées avant l'envoi) ou une vidéo courte (12 Mo et 60 secondes maximum) :</label>
+      <input type="file" id="fichiers" accept="image/*,video/mp4,video/quicktime,video/webm" multiple>
       <label for="legendeDepot">Légende (optionnel, appliquée aux photos choisies) :</label>
       <input type="text" id="legendeDepot" maxlength="200" placeholder="Ex. : Sortie en mer, juin 2027">
-      <button id="btnDeposer">Déposer les photos</button>
+      <button id="btnDeposer">Déposer</button>
       <p class="ok" id="retourDepot"></p>
     </section>
 
@@ -74,6 +74,12 @@
       <p class="petit">L'ordre ci-dessous est l'ordre d'affichage. Flèches pour réordonner, corbeille pour retirer.</p>
       <div id="liste"></div>
       <p class="ok" id="retourListe"></p>
+    </section>
+
+    <section class="carte" id="carteVisites">
+      <h2>Visites du diaporama</h2>
+      <p id="texteVisites">Chargement du compteur…</p>
+      <button id="btnVisites" class="secondaire">Actualiser le compteur</button>
     </section>
 
     <section class="carte" id="carteVitesse">
@@ -205,8 +211,10 @@ function afficherListe() {
   photos.forEach(function (p, i) {
     const ligne = document.createElement("div");
     ligne.className = "photo";
-    const img = document.createElement("img");
+    const estVideo = String(p.photo || "").startsWith("data:video/");
+    const img = document.createElement(estVideo ? "video" : "img");
     img.src = p.photo; img.alt = p.legende || "Photo";
+    if (estVideo) { img.muted = true; img.playsInline = true; img.preload = "metadata"; }
     const infos = document.createElement("div");
     infos.className = "infos";
     const champ = document.createElement("input");
@@ -214,7 +222,7 @@ function afficherListe() {
     champ.value = p.legende || ""; champ.placeholder = "Légende (optionnel)";
     champ.onchange = function () { changerLegende(i, champ.value); };
     const rang = document.createElement("div");
-    rang.className = "petit"; rang.textContent = "Position " + (i + 1);
+    rang.className = "petit"; rang.textContent = (estVideo ? "▶ Vidéo — " : "") + "Position " + (i + 1);
     infos.appendChild(champ); infos.appendChild(rang);
     const actions = document.createElement("div");
     actions.className = "actions";
@@ -292,6 +300,33 @@ function compresser(fichier, maxCote) {
   });
 }
 
+function lireVideo(fichier) {
+  return new Promise(function (resolve, reject) {
+    if (fichier.size > 12 * 1024 * 1024) {
+      reject(new Error("Vidéo trop lourde (" + (fichier.size / 1024 / 1024).toFixed(1) +
+        " Mo, 12 Mo maximum) : choisissez un clip plus court."));
+      return;
+    }
+    const url = URL.createObjectURL(fichier);
+    const v = document.createElement("video");
+    v.preload = "metadata";
+    v.onloadedmetadata = function () {
+      URL.revokeObjectURL(url);
+      if (v.duration && v.duration > 60) {
+        reject(new Error("Vidéo trop longue (" + Math.round(v.duration) +
+          " secondes, 60 maximum) : choisissez un clip plus court."));
+        return;
+      }
+      const lecteur = new FileReader();
+      lecteur.onload = function () { resolve(lecteur.result); };
+      lecteur.onerror = function () { reject(new Error("Vidéo illisible")); };
+      lecteur.readAsDataURL(fichier);
+    };
+    v.onerror = function () { URL.revokeObjectURL(url); reject(new Error("Vidéo illisible")); };
+    v.src = url;
+  });
+}
+
 $("btnDeposer").onclick = async function () {
   const fichiers = Array.from($("fichiers").files || []);
   if (!fichiers.length) { $("retourDepot").textContent = "Choisissez d'abord au moins une photo."; return; }
@@ -299,7 +334,7 @@ $("btnDeposer").onclick = async function () {
   $("retourDepot").textContent = "Envoi en cours…";
   try {
     for (const f of fichiers) {
-      const photo = await compresser(f, 1600);
+      const photo = f.type.startsWith("video/") ? await lireVideo(f) : await compresser(f, 1600);
       const legende = $("legendeDepot").value.trim();
       if (EN_LIGNE) {
         const res = await appelFonction({ action: "ajouter", photo: photo, legende: legende });
@@ -312,7 +347,7 @@ $("btnDeposer").onclick = async function () {
     await persisterOrdre();
     afficherListe();
     $("fichiers").value = "";
-    $("retourDepot").textContent = fichiers.length + " photo(s) déposée(s)." +
+    $("retourDepot").textContent = fichiers.length + " élément(s) déposé(s)." +
       (EN_LIGNE ? "" : " (maquette locale : visibles dans index.html sur ce même navigateur)");
   } catch (e) {
     $("retourDepot").textContent = "Dépôt impossible : " + e.message;
@@ -444,11 +479,36 @@ $("btnVitesse").onclick = async function () {
   }
 };
 
+async function chargerVisites() {
+  if (!EN_LIGNE) { $("texteVisites").textContent = "Compteur disponible une fois en ligne."; return; }
+  try {
+    const entetes = { apikey: SUPABASE_CLE_PUBLISHABLE, Authorization: "Bearer " + SUPABASE_CLE_PUBLISHABLE, Prefer: "count=exact" };
+    const debutJour = new Date(); debutJour.setHours(0, 0, 0, 0);
+    const rTotal = await fetch(SUPABASE_URL + "/rest/v1/visites_olivier?select=created_at&order=created_at.desc&limit=1", { headers: entetes });
+    if (!rTotal.ok) throw new Error("lecture impossible (" + rTotal.status + ")");
+    const total = Number((rTotal.headers.get("content-range") || "0/0").split("/")[1]) || 0;
+    const dernieres = await rTotal.json();
+    const rJour = await fetch(SUPABASE_URL + "/rest/v1/visites_olivier?select=id&created_at=gte." + encodeURIComponent(debutJour.toISOString()), { headers: entetes });
+    const jour = rJour.ok ? (Number((rJour.headers.get("content-range") || "0/0").split("/")[1]) || 0) : 0;
+    let texte = total + (total > 1 ? " visites au total" : " visite au total") +
+      ", dont " + jour + " aujourd'hui.";
+    if (dernieres.length) {
+      texte += " Dernière visite : " + new Date(dernieres[0].created_at).toLocaleString("fr-FR") + ".";
+    }
+    $("texteVisites").textContent = texte;
+  } catch (e) {
+    $("texteVisites").textContent = "Compteur illisible : " + e.message;
+  }
+}
+
+$("btnVisites").onclick = chargerVisites;
+
 (async function demarrerGestion() {
   try {
     await chargerPhotos();
     await chargerMusique();
     await chargerVitesse();
+    await chargerVisites();
     preparerQr();
   } catch (e) {
     $("retourListe").textContent = "Chargement impossible : " + e.message;
