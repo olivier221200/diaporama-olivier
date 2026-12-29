@@ -60,13 +60,13 @@
 const SUPABASE_URL = "https://brdtoownhxfzsxcebejf.supabase.co";
 const SUPABASE_CLE_PUBLISHABLE = "sb_publishable_IyY9cBYOobKcJO993unllQ_svcBFau-";
 
-const DUREE_MS = 5000; // défilement automatique : 5 secondes par photo
+let dureeMs = 5000; // défilement automatique, réglable dans la page de gestion (5 s par défaut)
 
 const DEMO = [
   { demo: true, fond: "linear-gradient(160deg,#1d4e6b,#7fb3c8)", forme: "🌊",
     titre: "Photo de démonstration 1", legende: "Ici s'afficheront les vraies photos d'Olivier" },
   { demo: true, fond: "linear-gradient(160deg,#7a3b12,#e0a458)", forme: "🌅",
-    titre: "Photo de démonstration 2", legende: "Le diaporama défile tout seul, toutes les 5 secondes" },
+    titre: "Photo de démonstration 2", legende: "Le diaporama défile tout seul, à la vitesse choisie par Olivier" },
   { demo: true, fond: "linear-gradient(160deg,#274d2d,#8fbf7f)", forme: "🌿",
     titre: "Photo de démonstration 3", legende: "Boutons en bas : reculer, pause, avancer, plein écran" },
   { demo: true, fond: "linear-gradient(160deg,#3b2a5e,#9a7fc8)", forme: "⭐",
@@ -118,7 +118,7 @@ function afficher(i) {
 function relancerMinuteur() {
   clearInterval(minuteur);
   if (enLecture && photos.length > 1) {
-    minuteur = setInterval(function () { afficher(index + 1); }, DUREE_MS);
+    minuteur = setInterval(function () { afficher(index + 1); }, dureeMs);
   }
 }
 
@@ -208,6 +208,20 @@ async function chargerMusique() {
   } catch (e) { /* stockage local illisible : pas de musique */ }
 }
 
+async function chargerReglages() {
+  if (!(SUPABASE_URL && SUPABASE_CLE_PUBLISHABLE)) return;
+  try {
+    const r = await fetch(SUPABASE_URL + "/rest/v1/reglages_olivier?select=duree_secondes&id=eq.1", {
+      headers: { apikey: SUPABASE_CLE_PUBLISHABLE, Authorization: "Bearer " + SUPABASE_CLE_PUBLISHABLE }
+    });
+    if (r.ok) {
+      const data = await r.json();
+      const sec = data.length ? Number(data[0].duree_secondes) : 0;
+      if (sec >= 2 && sec <= 60) { dureeMs = sec * 1000; relancerMinuteur(); }
+    }
+  } catch (e) { /* réglage illisible : on garde 5 secondes */ }
+}
+
 async function charger() {
   if (SUPABASE_URL && SUPABASE_CLE_PUBLISHABLE) {
     try {
@@ -235,6 +249,7 @@ async function charger() {
 }
 charger();
 chargerMusique();
+chargerReglages();
 </script>
 </body>
 </html>

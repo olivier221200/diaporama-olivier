@@ -20,7 +20,7 @@
     box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
   .carte h2 { margin: 0 0 12px; font-size: 17px; }
   label { display: block; font-size: 14px; margin-bottom: 6px; }
-  input[type="password"], input[type="text"], input[type="url"] {
+  input[type="text"], input[type="url"], select {
     width: 100%; padding: 12px; font-size: 16px; border: 1px solid #c4ced6;
     border-radius: 10px; margin-bottom: 12px; }
   button { background: #1d4e6b; color: #fff; border: 0; border-radius: 10px;
@@ -44,7 +44,7 @@
   #zoneQr canvas, #zoneQr img { max-width: 260px; width: 100%; height: auto; }
   .petit { font-size: 13px; color: #54626e; line-height: 1.45; }
   @media print {
-    header, #carteConnexion, #carteDepot, #carteListe, #carteMusique, .noprint { display: none !important; }
+    header, #carteDepot, #carteListe, #carteMusique, #carteVitesse, .noprint { display: none !important; }
     body { background: #fff; }
     .carte { box-shadow: none; }
   }
@@ -58,15 +58,7 @@
 <main>
   <div id="avisMode" class="avis" style="display:none"></div>
 
-  <section class="carte" id="carteConnexion">
-    <h2>Mot de passe</h2>
-    <label for="mdp">Entrez votre mot de passe pour gérer les photos :</label>
-    <input type="password" id="mdp" autocomplete="current-password">
-    <button id="btnEntrer">Entrer</button>
-    <p class="erreur" id="erreurMdp"></p>
-  </section>
-
-  <div id="zoneGestion" style="display:none">
+  <div id="zoneGestion">
     <section class="carte" id="carteDepot">
       <h2>Ajouter des photos</h2>
       <label for="fichiers">Choisissez une ou plusieurs photos (elles sont compressées avant l'envoi) :</label>
@@ -82,6 +74,25 @@
       <p class="petit">L'ordre ci-dessous est l'ordre d'affichage. Flèches pour réordonner, corbeille pour retirer.</p>
       <div id="liste"></div>
       <p class="ok" id="retourListe"></p>
+    </section>
+
+    <section class="carte" id="carteVitesse">
+      <h2>Vitesse de défilement</h2>
+      <label for="dureeSecondes">Temps d'affichage de chaque photo :</label>
+      <select id="dureeSecondes">
+        <option value="2">2 secondes</option>
+        <option value="3">3 secondes</option>
+        <option value="4">4 secondes</option>
+        <option value="5" selected>5 secondes</option>
+        <option value="6">6 secondes</option>
+        <option value="8">8 secondes</option>
+        <option value="10">10 secondes</option>
+        <option value="15">15 secondes</option>
+        <option value="20">20 secondes</option>
+        <option value="30">30 secondes</option>
+      </select>
+      <button id="btnVitesse">Enregistrer la vitesse</button>
+      <p class="ok" id="retourVitesse"></p>
     </section>
 
     <section class="carte" id="carteMusique">
@@ -124,20 +135,19 @@
 /* ============================================================
    À REMPLACER lors de la mise en ligne (voir guide-mise-en-ligne.md)
    Laisser vide = maquette locale dans ce navigateur.
-   Le vrai mot de passe d'Olivier n'est JAMAIS dans cette page :
-   il est vérifié par la fonction serveur (secret Supabase).
+   Plus de mot de passe (choix du 29 décembre 2026) : qui a le lien
+   de cette page de gestion peut modifier les photos. Ne pas la
+   partager, seul le lien visiteurs va dans le QR code.
    ============================================================ */
 const SUPABASE_URL = "https://brdtoownhxfzsxcebejf.supabase.co";
 const SUPABASE_CLE_PUBLISHABLE = "sb_publishable_IyY9cBYOobKcJO993unllQ_svcBFau-";
 const FONCTION_GESTION = "gestion-photos"; // nom exact de la fonction Edge déployée
 
-const MDP_DEMO = "olivier-demo"; // maquette uniquement, à ne pas utiliser en vrai
 const CLE_LOCALE = "diaporama-olivier-local";
 const CLE_MUSIQUE_LOCALE = "diaporama-olivier-musique-local";
 const MUSIQUE_MAX_OCTETS = 6 * 1024 * 1024; // 6 Mo, aligné sur le plafond serveur
 const EN_LIGNE = Boolean(SUPABASE_URL && SUPABASE_CLE_PUBLISHABLE);
 
-let motDePasse = "";
 let photos = []; // {id, photo, legende, ordre}
 
 const $ = function (id) { return document.getElementById(id); };
@@ -145,9 +155,7 @@ const $ = function (id) { return document.getElementById(id); };
 if (!EN_LIGNE) {
   $("avisMode").style.display = "block";
   $("avisMode").innerHTML = "<strong>Mode maquette local.</strong> Supabase n'est pas encore branché : " +
-    "les photos déposées ici restent dans ce navigateur, pour tester l'ergonomie. " +
-    "Mot de passe de démonstration : <strong>" + MDP_DEMO + "</strong>. " +
-    "Une fois en ligne, le vrai mot de passe sera vérifié côté serveur.";
+    "les photos déposées ici restent dans ce navigateur, pour tester l'ergonomie.";
 }
 
 function lireLocal() {
@@ -166,7 +174,7 @@ async function appelFonction(corps) {
     headers: { "Content-Type": "application/json",
       apikey: SUPABASE_CLE_PUBLISHABLE,
       Authorization: "Bearer " + SUPABASE_CLE_PUBLISHABLE },
-    body: JSON.stringify(Object.assign({ motDePasse: motDePasse }, corps))
+    body: JSON.stringify(corps)
   });
   const data = await r.json().catch(function () { return {}; });
   if (!r.ok) throw new Error(data.erreur || ("Erreur " + r.status));
@@ -407,25 +415,45 @@ $("btnRetirerMusique").onclick = async function () {
   }
 };
 
-$("btnEntrer").onclick = async function () {
-  motDePasse = $("mdp").value;
-  $("erreurMdp").textContent = "";
+async function chargerVitesse() {
   try {
     if (EN_LIGNE) {
-      await appelFonction({ action: "verifier" });
-    } else if (motDePasse !== MDP_DEMO) {
-      throw new Error("Mot de passe incorrect (maquette : " + MDP_DEMO + ")");
+      const r = await fetch(SUPABASE_URL + "/rest/v1/reglages_olivier?select=duree_secondes&id=eq.1", {
+        headers: { apikey: SUPABASE_CLE_PUBLISHABLE, Authorization: "Bearer " + SUPABASE_CLE_PUBLISHABLE }
+      });
+      if (!r.ok) throw new Error("lecture impossible (" + r.status + ")");
+      const data = await r.json();
+      if (data.length) $("dureeSecondes").value = String(data[0].duree_secondes);
     }
-    $("carteConnexion").style.display = "none";
-    $("zoneGestion").style.display = "block";
-    await chargerPhotos();
-    await chargerMusique();
-    preparerQr();
   } catch (e) {
-    $("erreurMdp").textContent = e.message;
+    $("retourVitesse").textContent = "Vitesse actuelle illisible : " + e.message;
+  }
+}
+
+$("btnVitesse").onclick = async function () {
+  const secondes = Number($("dureeSecondes").value);
+  $("btnVitesse").disabled = true;
+  try {
+    if (EN_LIGNE) { await appelFonction({ action: "duree", secondes: secondes }); }
+    $("retourVitesse").textContent = "Vitesse enregistrée : " + secondes +
+      " secondes par photo. Elle s'appliquera aux visiteurs qui ouvrent ou rechargent le diaporama.";
+  } catch (e) {
+    $("retourVitesse").textContent = "Enregistrement impossible : " + e.message;
+  } finally {
+    $("btnVitesse").disabled = false;
   }
 };
-$("mdp").addEventListener("keydown", function (e) { if (e.key === "Enter") $("btnEntrer").click(); });
+
+(async function demarrerGestion() {
+  try {
+    await chargerPhotos();
+    await chargerMusique();
+    await chargerVitesse();
+    preparerQr();
+  } catch (e) {
+    $("retourListe").textContent = "Chargement impossible : " + e.message;
+  }
+})();
 
 function preparerQr() {
   const champ = $("urlPublique");
